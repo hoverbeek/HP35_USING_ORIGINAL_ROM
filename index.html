@@ -82,10 +82,29 @@ body:not(:has(details[open])) {
 body:not(:has(details[open])) #technical-note {
     display:none;
 }
+.firmware-row {
+    display:flex;
+    align-items:center;
+    flex-wrap:wrap;
+    gap:8px 12px;
+    margin-bottom:8px;
+}
+.firmware-row label {
+    flex:0 0 auto;
+}
+#rom-bug-note {
+    flex:1 1 180px;
+    margin:0;
+    line-height:1.4;
+}
+#rom-bug-note[hidden] {
+    display:none;
+}
 </style>
 <h1>HP-35 ROM Lab v0.21</h1>
 <p><small>Original HP-35 firmware · 1972</small>
 </p>
+<div class="firmware-row">
 <!-- Select one of the two embedded 768-word firmware images. -->
 <label>Firmware <select id="firmware">
 <option value="old">Original (1972)</option>
@@ -93,6 +112,7 @@ body:not(:has(details[open])) #technical-note {
 </select>
 </label>
 <p id="rom-bug-note"><small>This ROM has a known bug. Try <strong>2.02 → LN → eˣ (EXP)</strong>. The result should be 2.02, but the original ROM returns 2.</small></p>
+</div>
 <!-- LED-style display; populated from CPU registers A and B. -->
 <div id="display">
 </div>
