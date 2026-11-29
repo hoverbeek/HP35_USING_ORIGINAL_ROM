@@ -49,7 +49,7 @@ small {
 }
 #keyboard {
     display:grid;
-    grid-template-columns:repeat(5,1fr);
+    grid-template-columns:repeat(20,minmax(0,1fr));
     gap:5px;
     margin-top:12px;
 }
@@ -126,6 +126,31 @@ body:not(:has(details[open])) #technical-note {
     text-align:right;
     margin-top:8px;
 }
+#keyboard button {
+    border-radius:4px;
+    font-weight:600;
+    min-height:38px;
+    box-shadow:0 2px 2px #0008;
+}
+#keyboard .hp-black {
+    background:#222528;
+    color:#f3f0e8;
+    border-color:#484b4c;
+}
+#keyboard .hp-blue {
+    background:#278ba8;
+    color:#fff;
+    border-color:#52a5bc;
+}
+#keyboard .hp-ivory {
+    background:#eee9d9;
+    color:#242424;
+    border-color:#bdb7a7;
+}
+#keyboard button:active {
+    transform:translateY(1px);
+    box-shadow:none;
+}
 </style>
 <h1>HP-35 ROM Lab v0.21</h1>
 <p><small>Original HP-35 firmware · 1972</small>
@@ -137,7 +162,7 @@ body:not(:has(details[open])) #technical-note {
 <option value="v4">Corrected (v4)</option>
 </select>
 </label>
-<p id="rom-bug-note"><small>This ROM has a known bug. Try <strong>2.02 → LN → eˣ</strong>.<br>The result should be 2.02, but the original ROM returns 2.</small></p>
+<p id="rom-bug-note"><small>This ROM has a known bug. Try <strong>2.02 → ln → eˣ</strong>.<br>The result should be 2.02, but the original ROM returns 2.</small></p>
 </div>
 <!-- LED-style display; populated from CPU registers A and B. -->
 <div id="display">
@@ -147,7 +172,7 @@ body:not(:has(details[open])) #technical-note {
 </div>
 <section id="rom-comparison">
     <h2>Historical ROM bug comparison</h2>
-    <p><small>2.02 → LN → eˣ · actual ROM execution</small></p>
+    <p><small>2.02 → ln → eˣ · actual ROM execution</small></p>
     <div class="rom-results">
         <div class="rom-result">
             <small>Original (1972)</small>
@@ -551,7 +576,43 @@ $('run').onclick = () => { for (let i = 0; i < 256 && cpu.step(); i++)
 // Stop timers, reset CPU state (preserving ROM), and render.
 $('reset').onclick = () => { stop(); clearTimeout(releaseTimer); cpu.reset(); render(); };
 // Map calculator key labels to original octal ROM entry addresses.
-const keys = [['xʸ', 0o006], ['LOG', 0o004], ['LN', 0o003], ['eˣ', 0o002], ['CLR', 0o000], ['√x', 0o056], ['ARC', 0o054], ['SIN', 0o053], ['COS', 0o052], ['TAN', 0o050], ['1/x', 0o016], ['x↔y', 0o014], ['R↓', 0o013], ['STO', 0o012], ['RCL', 0o010], ['ENTER', 0o076], ['CHS', 0o073], ['EEX', 0o072], ['CLx', 0o070], ['−', 0o066], ['7', 0o064], ['8', 0o063], ['9', 0o062], ['+', 0o026], ['4', 0o024], ['5', 0o023], ['6', 0o022], ['×', 0o036], ['1', 0o034], ['2', 0o033], ['3', 0o032], ['÷', 0o046], ['0', 0o044], ['.', 0o043], ['π', 0o042]];
+const keys = [
+    ["xʸ", 0o006],
+    ["log", 0o004],
+    ["ln", 0o003],
+    ["eˣ", 0o002],
+    ["CLR", 0o000],
+    ["√x", 0o056],
+    ["arc", 0o054],
+    ["sin", 0o053],
+    ["cos", 0o052],
+    ["tan", 0o050],
+    ["1/x", 0o016],
+    ["x↔y", 0o014],
+    ["R↓", 0o013],
+    ["STO", 0o012],
+    ["RCL", 0o010],
+    ["ENTER↑", 0o076],
+    ["CH S", 0o073],
+    ["E EX", 0o072],
+    ["CL x", 0o070],
+    ["−", 0o066],
+    ["7", 0o064],
+    ["8", 0o063],
+    ["9", 0o062],
+    ["+", 0o026],
+    ["4", 0o024],
+    ["5", 0o023],
+    ["6", 0o022],
+    ["×", 0o036],
+    ["1", 0o034],
+    ["2", 0o033],
+    ["3", 0o032],
+    ["÷", 0o046],
+    ["0", 0o044],
+    [".", 0o043],
+    ["π", 0o042]
+];
 // Browser timer handles for continuous execution and automatic key release.
 let timer = null, releaseTimer = null;
 // Cancel the continuous-run interval and restore its button label.
@@ -561,17 +622,25 @@ function releaseKey() { clearTimeout(releaseTimer); cpu.release(); render(); }
 // Latch a key code and schedule release after 120 ms unless Hold is enabled. Refresh the UI; execution is driven separately by Step, Run or continuous run.
 function pressKey(code) { clearTimeout(releaseTimer); cpu.press(code); if (!$('hold').checked)
     releaseTimer = setTimeout(releaseKey, 120); render(); }
-// Generate each keyboard button and bind its click to pressKey(code).
-for (let [name, code] of keys) {
-    let b = document.createElement('button');
-    b.textContent = name;
-    b.title = 'Octal key code ' + code.toString(8);
-    if (name === 'ENTER')
-        b.style.gridColumn = 'span 2';
-    if (['−', '+', '×', '÷'].includes(name))
-        b.style.gridColumn = '1 / span 2';
-    b.onclick = () => pressKey(code);
-    $('keyboard').append(b);
+// The original HP-35 has four upper rows and four lower rows.
+for (const [index, [name, code]] of keys.entries()) {
+    const button = document.createElement('button');
+    button.textContent = name;
+    button.title = 'Octal key code ' + code.toString(8);
+    const blue = index === 4 || (index >= 15 && index <= 19) ||
+        [23, 27, 31].includes(index);
+    button.className = blue ? 'hp-blue' : index < 15 ? 'hp-black' : 'hp-ivory';
+    if (index < 15) {
+        button.style.gridColumn = 'span 4';
+    } else if (index === 15) {
+        button.style.gridColumn = 'span 8';
+    } else if (index < 19) {
+        button.style.gridColumn = 'span 4';
+    } else {
+        button.style.gridColumn = 'span 5';
+    }
+    button.onclick = () => pressKey(code);
+    $('keyboard').append(button);
 }
 // Manual key release button.
 $('release').onclick = releaseKey;
