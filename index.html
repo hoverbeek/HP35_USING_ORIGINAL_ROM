@@ -2,7 +2,7 @@
 <html lang="nl">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>HP-35 ROM Lab v0.19</title>
+<title>HP-35 ROM Lab v0.20</title>
 <!-- Presentation only: calculator layout and collapsible debugger. -->
 <style>
 body {
@@ -83,7 +83,7 @@ body:not(:has(details[open])) #technical-note {
     display:none;
 }
 </style>
-<h1>HP-35 ROM Lab v0.19</h1>
+<h1>HP-35 ROM Lab v0.20</h1>
 <p><small>Original HP-35 firmware · 1972</small>
 </p>
 <!-- Select one of the two embedded 768-word firmware images. -->
@@ -648,10 +648,11 @@ function selectFirmware() {
     clearTimeout(releaseTimer);
     cpu.rom = ($('firmware').value === 'v4' ? correctedROM : embeddedROM).slice();
     $('boot').click();
+    if (!cpu.halt) $('live').click();
 }
 // Reboot whenever the firmware selection changes.
 $('firmware').onchange = selectFirmware;
-// Initial startup: load and boot the default firmware.
+// Initial startup: boot the default firmware and start continuous execution.
 selectFirmware();
 
 // Capture the actual microinstructions on an independent CPU, leaving the calculator untouched.
