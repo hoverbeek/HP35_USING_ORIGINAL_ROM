@@ -71,3 +71,5 @@ This is an experimental research project. Display multiplex timing is not reprod
 - Hide the explanation when the corrected ROM is selected.
 - Update the application version to 0.21.
 - Position the original ROM bug explanation beside the firmware dropdown, wrapping on narrow screens.
+- Add side-by-side comparison displays driven by actual execution of both ROM images on independent CPUs.
+- Split the original ROM bug explanation into two lines.
