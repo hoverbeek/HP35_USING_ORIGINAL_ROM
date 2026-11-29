@@ -45,3 +45,4 @@ This is an experimental research project. Display multiplex timing is not reprod
 - Continuous execution starts automatically after successful initial ROM boot.
 - Version number updated in the page title and heading.
 - Changes developed on branch `0.19`; not merged into `main`.
+- Debugger is expanded by default on page load; it can still be collapsed manually.
