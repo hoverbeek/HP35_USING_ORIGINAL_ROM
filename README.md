@@ -67,9 +67,10 @@ This is an experimental research project. Display multiplex timing is not reprod
 - Add a linked table of contents to the README.
 
 ### 0.21
-- Show a short explanation of the historical calculation bug when the original 1972 ROM is selected, with the example `2.02 → LN → eˣ`.
+- Show a short explanation of the historical calculation bug when the original 1972 ROM is selected, with the example `2.02 → ln → eˣ`.
 - Hide the explanation when the corrected ROM is selected.
 - Update the application version to 0.21.
 - Position the original ROM bug explanation beside the firmware dropdown, wrapping on narrow screens.
 - Add side-by-side comparison displays driven by actual execution of both ROM images on independent CPUs.
 - Split the original ROM bug explanation into two lines.
+- Recreate the original 35-key HP-35 keyboard layout and black, blue and ivory key colors, retaining all ROM key addresses.
