@@ -67,7 +67,7 @@ This is an experimental research project. Display multiplex timing is not reprod
 - Add a linked table of contents to the README.
 
 ### 0.21
-- Show a short explanation of the historical calculation bug when the original 1972 ROM is selected, with the example `2.02 → LN → eˣ (EXP)`.
+- Show a short explanation of the historical calculation bug when the original 1972 ROM is selected, with the example `2.02 → LN → eˣ`.
 - Hide the explanation when the corrected ROM is selected.
 - Update the application version to 0.21.
 - Position the original ROM bug explanation beside the firmware dropdown, wrapping on narrow screens.
