@@ -2,7 +2,7 @@
 <html lang="nl">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width">
-<title>HP-35 ROM Lab v0.20</title>
+<title>HP-35 ROM Lab v0.21</title>
 <!-- Presentation only: calculator layout and collapsible debugger. -->
 <style>
 body {
@@ -83,7 +83,7 @@ body:not(:has(details[open])) #technical-note {
     display:none;
 }
 </style>
-<h1>HP-35 ROM Lab v0.20</h1>
+<h1>HP-35 ROM Lab v0.21</h1>
 <p><small>Original HP-35 firmware · 1972</small>
 </p>
 <!-- Select one of the two embedded 768-word firmware images. -->
@@ -92,6 +92,7 @@ body:not(:has(details[open])) #technical-note {
 <option value="v4">Corrected (v4)</option>
 </select>
 </label>
+<p id="rom-bug-note"><small>This ROM has a known bug. Try <strong>2.02 → LN → eˣ (EXP)</strong>. The result should be 2.02, but the original ROM returns 2.</small></p>
 <!-- LED-style display; populated from CPU registers A and B. -->
 <div id="display">
 </div>
@@ -644,6 +645,7 @@ const correctedROM = [
 ];
 // Stop execution and pending key release, copy the selected embedded ROM into the CPU and invoke the boot handler.
 function selectFirmware() {
+    $('rom-bug-note').hidden = $('firmware').value !== 'old';
     stop();
     clearTimeout(releaseTimer);
     cpu.rom = ($('firmware').value === 'v4' ? correctedROM : embeddedROM).slice();
