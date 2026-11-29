@@ -651,8 +651,9 @@ function selectFirmware() {
 }
 // Reboot whenever the firmware selection changes.
 $('firmware').onchange = selectFirmware;
-// Initial startup: load and boot the default firmware.
+// Initial startup: load and boot the default firmware, then start continuous execution.
 selectFirmware();
+if (!cpu.halt) $('live').click();
 
 // Capture the actual microinstructions on an independent CPU, leaving the calculator untouched.
 function captureLN(rom) {
