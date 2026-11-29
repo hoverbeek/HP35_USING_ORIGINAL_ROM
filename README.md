@@ -34,3 +34,14 @@ This is an experimental research project. Display multiplex timing is not reprod
 - [Nonpareil by Eric Smith](https://nonpareil.brouhaha.com/) — reference for Classic instruction encodings and behavior (GPLv2).
 - Original HP firmware is embedded in the current prototype. No claim of ownership or redistribution license for that firmware is made here.
 - [HP35_esp32](https://github.com/hoverbeek/HP35_esp32) — a separate clean-room reimplementation of the HP-35.
+
+## Version history
+
+### 0.18
+- Original and corrected ROM execution, integrated debugger and LN(2) instruction trace.
+- Continuous execution must be started manually.
+
+### 0.19
+- Continuous execution starts automatically after successful initial ROM boot.
+- Version number updated in the page title and heading.
+- Changes developed on branch `0.19`; not merged into `main`.
