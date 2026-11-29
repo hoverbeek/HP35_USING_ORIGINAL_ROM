@@ -94,11 +94,37 @@ body:not(:has(details[open])) #technical-note {
 }
 #rom-bug-note {
     flex:1 1 180px;
+    min-width:0;
     margin:0;
     line-height:1.4;
 }
 #rom-bug-note[hidden] {
     display:none;
+}
+#rom-comparison {
+    margin-top:16px;
+}
+#rom-comparison h2 {
+    font-size:1rem;
+    margin:0 0 6px;
+}
+.rom-results {
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    gap:8px;
+}
+.rom-result {
+    background:#100909;
+    border-radius:5px;
+    padding:12px;
+    min-width:0;
+}
+.rom-result output {
+    display:block;
+    color:#ff5544;
+    font:clamp(18px,4vw,28px) monospace;
+    text-align:right;
+    margin-top:8px;
 }
 </style>
 <h1>HP-35 ROM Lab v0.21</h1>
@@ -111,7 +137,7 @@ body:not(:has(details[open])) #technical-note {
 <option value="v4">Corrected (v4)</option>
 </select>
 </label>
-<p id="rom-bug-note"><small>This ROM has a known bug. Try <strong>2.02 → LN → eˣ (EXP)</strong>. The result should be 2.02, but the original ROM returns 2.</small></p>
+<p id="rom-bug-note"><small>This ROM has a known bug. Try <strong>2.02 → LN → eˣ (EXP)</strong>.<br>The result should be 2.02, but the original ROM returns 2.</small></p>
 </div>
 <!-- LED-style display; populated from CPU registers A and B. -->
 <div id="display">
@@ -119,6 +145,20 @@ body:not(:has(details[open])) #technical-note {
 <!-- The JavaScript key table generates the 35 buttons here. -->
 <div id="keyboard">
 </div>
+<section id="rom-comparison">
+    <h2>Historical ROM bug comparison</h2>
+    <p><small>2.02 → LN → eˣ (EXP) · actual ROM execution</small></p>
+    <div class="rom-results">
+        <div class="rom-result">
+            <small>Original (1972)</small>
+            <output id="rom-original-result">…</output>
+        </div>
+        <div class="rom-result">
+            <small>Corrected (v4)</small>
+            <output id="rom-corrected-result">…</output>
+        </div>
+    </div>
+</section>
 <!-- Optional CPU controls, register editor and instruction trace. -->
 <details id="debugger" open>
 <summary>Debugger</summary>
@@ -720,6 +760,48 @@ $('lnnext').onclick=()=>{lnPos++;renderLN();};
 $('lnend').onclick=()=>{lnPos=Infinity;renderLN();};
 $('lnindex').onchange=()=>{lnPos=(Number($('lnindex').value)||1)-1;renderLN();};
 $('lnchanges').onchange=()=>{lnPos=0;renderLN();};
+
+// Execute the demonstration on a separate CPU, leaving the interactive calculator untouched.
+function calculateBugExample(rom) {
+    const comparisonCPU = new CPU();
+    comparisonCPU.rom = rom.slice();
+    const boot = bootROM(comparisonCPU);
+    if (boot.halt || !boot.zero) {
+        throw Error(boot.halt || 'Boot not confirmed');
+    }
+
+    const keySequence = [0o033, 0o043, 0o044, 0o033, 0o003, 0o002];
+    function executeInstructions(count) {
+        for (let i = 0; i < count; i++) {
+            if (!comparisonCPU.step()) {
+                throw Error(comparisonCPU.halt);
+            }
+        }
+    }
+    for (const key of keySequence) {
+        comparisonCPU.press(key);
+        executeInstructions(3000);
+        comparisonCPU.release();
+        executeInstructions(12000);
+    }
+    return comparisonCPU.display().trim();
+}
+
+function renderROMComparison() {
+    for (const [id, rom] of [
+        ['rom-original-result', embeddedROM],
+        ['rom-corrected-result', correctedROM]
+    ]) {
+        try {
+            $(id).textContent = calculateBugExample(rom);
+        } catch (error) {
+            $(id).textContent = 'Error';
+            $(id).title = error.message;
+        }
+    }
+}
+
+renderROMComparison();
 </script><p id="technical-note">
 <small>Opcode-referentie: Nonpareil (Eric Smith), GPLv2, feitelijke instructiecoderingen en gedrag geraadpleegd. Eigen JavaScript-uitwerking; HP-ROM uit het door de gebruiker aangeleverde bestand. Toetsenbordcodes en A/B-display volgens Classic-referentie. Display is een momentopname, geen exacte multiplex-timing. Originele ROM ingebouwd; bootdiagnostiek blijft experimenteel.</small>
 </p>
