@@ -19,7 +19,7 @@ For now, this is a standalone HTML project with embedded CSS and JavaScript. Eve
 - Original 1972 firmware and corrected revision 4.
 - 768 ten-bit ROM words per firmware revision.
 - Emulation of the original CPU registers and digit-oriented arithmetic.
-- Automatic continuous execution on page load.
+- Manual continuous execution via the debugger.
 - Integrated debugger, single-step execution and register inspection.
 - Instruction-level tracing, including a dedicated trace of LN(2).
 
