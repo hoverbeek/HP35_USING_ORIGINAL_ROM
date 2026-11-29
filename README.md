@@ -8,6 +8,17 @@ This is a remake of the original HP-35 scientific calculator, using only AI to d
 
 *Original HP-35 Red Dot. Photograph by [Mister rf](https://commons.wikimedia.org/wiki/File:HP-35_Red_Dot.jpg), [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). Unmodified image.*
 
+## Table of contents
+
+- [About the project](#about-the-project)
+- [Features](#features)
+- [AI-assisted development](#ai-assisted-development)
+- [References](#references)
+- [Version history](#version-history)
+  - [0.18](#018)
+  - [0.19](#019)
+  - [0.20](#020)
+
 ## About the project
 
 Rather than recreating the mathematical functions using modern libraries, this project emulates the original HP-35 processor and executes the original ROM microcode.
@@ -52,3 +63,4 @@ This is an experimental research project. Display multiplex timing is not reprod
 - Preserve the expanded debugger and automatic startup behavior.
 - Replace the obsolete Nonpareil website link with Eric Smith's GitHub repository.
 - Update the application version to 0.20.
+- Add a linked table of contents to the README.
