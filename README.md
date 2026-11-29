@@ -18,6 +18,7 @@ This is a remake of the original HP-35 scientific calculator, using only AI to d
   - [0.18](#018)
   - [0.19](#019)
   - [0.20](#020)
+  - [0.21](#021)
 
 ## About the project
 
@@ -64,3 +65,8 @@ This is an experimental research project. Display multiplex timing is not reprod
 - Replace the obsolete Nonpareil website link with Eric Smith's GitHub repository.
 - Update the application version to 0.20.
 - Add a linked table of contents to the README.
+
+### 0.21
+- Show a short explanation of the historical calculation bug when the original 1972 ROM is selected, with the example `2.02 → LN → eˣ (EXP)`.
+- Hide the explanation when the corrected ROM is selected.
+- Update the application version to 0.21.
