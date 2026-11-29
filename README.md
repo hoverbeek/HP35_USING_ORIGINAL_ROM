@@ -19,7 +19,7 @@ For now, this is a standalone HTML project with embedded CSS and JavaScript. Eve
 - Original 1972 firmware and corrected revision 4.
 - 768 ten-bit ROM words per firmware revision.
 - Emulation of the original CPU registers and digit-oriented arithmetic.
-- Manual continuous execution via the debugger.
+- Automatic continuous execution after boot and firmware selection.
 - Integrated debugger, single-step execution and register inspection.
 - Instruction-level tracing, including a dedicated trace of LN(2).
 
@@ -31,7 +31,7 @@ This is an experimental research project. Display multiplex timing is not reprod
 
 ## References
 
-- [Nonpareil by Eric Smith](https://nonpareil.brouhaha.com/) — reference for Classic instruction encodings and behavior (GPLv2).
+- [Nonpareil by Eric Smith](https://github.com/brouhaha/nonpareil) — reference for Classic instruction encodings and behavior (GPLv2).
 - Original HP firmware is embedded in the current prototype. No claim of ownership or redistribution license for that firmware is made here.
 - [HP35_esp32](https://github.com/hoverbeek/HP35_esp32) — a separate clean-room reimplementation of the HP-35.
 
@@ -46,3 +46,9 @@ This is an experimental research project. Display multiplex timing is not reprod
 - Version number updated in the page title and heading.
 - Changes developed on branch `0.19`; not merged into `main`.
 - Debugger is expanded by default on page load; it can still be collapsed manually.
+
+### 0.20
+- Automatically restart continuous execution after selecting either ROM revision.
+- Preserve the expanded debugger and automatic startup behavior.
+- Replace the obsolete Nonpareil website link with Eric Smith's GitHub repository.
+- Update the application version to 0.20.
