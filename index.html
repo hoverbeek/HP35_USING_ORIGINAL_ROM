@@ -1,0 +1,703 @@
+<!doctype html>
+<html lang="nl">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>HP-35 ROM Lab v0.18</title>
+<!-- Presentation only: calculator layout and collapsible debugger. -->
+<style>
+body {
+    background:#20242a;
+    color:#eee;
+    font:16px system-ui;
+    max-width:720px;
+    margin:24px auto;
+    padding:16px;
+}
+button,input,select {
+    font:inherit;
+    background:#353d47;
+    color:white;
+    border:1px solid #68717d;
+    border-radius:5px;
+    padding:7px;
+}
+button {
+    cursor:pointer;
+}
+pre {
+    font:15px monospace;
+    background:#14181d;
+    padding:12px;
+}
+#display {
+    font:30px monospace;
+    color:#ff5544;
+    background:#100909;
+    padding:16px;
+    text-align:right;
+}
+label {
+    display:inline-block;
+    margin:5px;
+}
+small {
+    color:#bbc6cf;
+}
+#display {
+    white-space:pre;
+    font-size:clamp(18px,5vw,30px);
+}
+#keyboard {
+    display:grid;
+    grid-template-columns:repeat(5,1fr);
+    gap:5px;
+    margin-top:12px;
+}
+#keyboard button {
+    min-width:0;
+    padding:10px 2px;
+    touch-action:none;
+}
+#io {
+    font:13px monospace;
+    color:#bbc6cf;
+    margin:8px 0;
+}
+details {
+    margin-top:20px;
+    border-top:1px solid #68717d;
+    padding-top:12px;
+}
+summary {
+    cursor:pointer;
+    color:#bbc6cf;
+    padding:8px 0;
+}
+details pre {
+    overflow:auto;
+}
+body:not(:has(details[open])) {
+    max-width:440px;
+}
+body:not(:has(details[open])) #technical-note {
+    display:none;
+}
+</style>
+<h1>HP-35 ROM Lab v0.18</h1>
+<p><small>Original HP-35 firmware · 1972</small>
+</p>
+<!-- Select one of the two embedded 768-word firmware images. -->
+<label>Firmware <select id="firmware">
+<option value="old">Original (1972)</option>
+<option value="v4">Corrected (v4)</option>
+</select>
+</label>
+<!-- LED-style display; populated from CPU registers A and B. -->
+<div id="display">
+</div>
+<!-- The JavaScript key table generates the 35 buttons here. -->
+<div id="keyboard">
+</div>
+<!-- Optional CPU controls, register editor and instruction trace. -->
+<details id="debugger">
+<summary>Debugger</summary>
+<div id="io">
+</div>
+<p>
+<button id="live">Start continuous run</button>
+<button id="release">Release key</button>
+<label>
+<input type="checkbox" id="hold"> Hold key until release</label>
+</p>
+<p>
+<button id="step">Step</button>
+<button id="run">Run (max. 256)</button>
+<button id="reset">Reset CPU</button>
+</p>
+<p><button id="boot">Boot selected ROM</button></p>
+<pre id="bootresult"></pre>
+<p>
+<label>Register <select id="reg">
+</select>
+</label>
+<label>56-bit waarde <input id="val" maxlength="14" value="00000000000000">
+</label>
+<button id="set">Set</button>
+<label>P <input id="ptr" type="number" min="0" max="15" value="0" style="width:50px">
+</label>
+<button id="setp">Set P</button>
+</p>
+<pre id="state">
+</pre>
+<pre id="trace">
+</pre>
+<p>Display: A/B-formattering.</p>
+</details>
+<details id="lnpanel">
+<summary>LN Trace — actual ROM execution</summary>
+<p>Independent CPU: boot, enter 2, then execute LN. Register values are raw 56-bit words after each instruction.</p>
+<button id="lnstart">Trace LN(2)</button>
+<button id="lnprev">Previous</button>
+<button id="lnnext">Next</button>
+<button id="lnend">Last</button>
+<label>Instruction <input id="lnindex" type="number" min="1" value="1" style="width:90px"></label>
+<label><input id="lnchanges" type="checkbox"> A/B/C changes only</label>
+<pre id="lnsummary"></pre><pre id="lnstate"></pre><pre id="lnwindow"></pre>
+</details>
+<script>
+// Register storage: 14 four-bit digits, least significant digit first.
+// A/B drive the display; C/D/E/F form the working stack; M stores memory.
+// zero(): allocate a fresh 14-digit zero register (never a shared array).
+// fmt(a): return a register as 14 hexadecimal characters, most significant first.
+const names = 'ABCDEFM', zero = () => Array(14).fill(0), fmt = a => a.slice().reverse().map(x => x.toString(16).toUpperCase()).join('');
+// Field selectors, indexed by instruction bits 4..2: p, m, x, w, wp, ms, xs, s.
+const fields = ['p', 'm', 'x', 'w', 'wp', 'ms', 'xs', 's'];
+// CPU core: executes ROM microinstructions independently of the browser UI.
+class CPU {
+    // Allocate an empty ROM and initialize processor state.
+    constructor() { this.rom = []; this.reset(); }
+    // Reset registers, pointer P, 12 status bits, PC, carry history, return address, instruction register, ROM page, display, keyboard latch, trace and cycle counter. Preserve the loaded ROM.
+    reset() { this.r = Object.fromEntries([...names].map(k => [k, zero()])); this.p = 0; this.s = Array(12).fill(0); this.pc = 0; this.carry = 0; this.prev = 0; this.ret = 0; this.ir = 0; this.trace = []; this.halt = ''; this.page = 0; this.displayOn = false; this.keyDown = false; this.keyCode = null; this.cycles = 0; }
+    // Translate field code f (0..7) to inclusive low/high digit indices. P and WP depend on the pointer; the upper bound is clipped to digit 13. An out-of-range P can yield an empty field.
+    range(f) { return [[this.p, this.p], [3, 12], [0, 2], [0, 13], [0, this.p], [3, 13], [2, 2], [13, 13]][f].map((x, i) => i ? Math.min(13, x) : x); }
+    // Execute ALU opcode op (0..31) over inclusive digit indices lo..hi. Modify only the selected field of A/B/C, or set carry for a test. Return a mnemonic for tracing. Arithmetic is decimal digit-serial, not JavaScript floating-point calculator arithmetic.
+    alu(op, lo, hi) {
+        const r = this.r, Z = zero(), A = r.A, B = r.B, C = r.C;
+        const names = ['test B=0', 'B=0', 'test A>=C', 'test C>=1', 'C=B', 'C=-C', 'C=0', 'C=-C-1', 'A shift left', 'B=A', 'C=A-C', 'C=C-1', 'A=C', 'test C=0', 'C=A+C', 'C=C+1', 'test A>=B', 'B exchange C', 'C shift right', 'test A>=1', 'B shift right', 'C=C+C', 'A shift right', 'A=0', 'A=A-B', 'A exchange B', 'A=A-C', 'A=A-1', 'A=A+B', 'A exchange C', 'A=A+C', 'A=A+1'];
+        // Copy source x into destination d within the selected field; leave other digits untouched.
+        const copy = (d, x) => { for (let i = lo; i <= hi; i++)
+            d[i] = x[i]; };
+        // Exchange selected digits of registers a and b in place.
+        const swap = (a, b) => { for (let i = lo; i <= hi; i++)
+            [a[i], b[i]] = [b[i], a[i]]; };
+        // Shift register a by one digit within the field; left=true moves toward higher indices. Use a snapshot to avoid overwriting unread digits; zero-fill the vacated position.
+        const shift = (a, left) => { let old = a.slice(); for (let i = lo; i <= hi; i++) {
+            let j = i + (left ? -1 : 1);
+            a[i] = j >= lo && j <= hi ? old[j] : 0;
+        } };
+        // Add or subtract b from a, digit by digit from lo to hi. c is the initial carry/borrow (default 0); sub selects subtraction. Write to d unless d is null (comparison only). Save the final carry or borrow in CPU carry.
+        const calc = (d, a, b, sub = false, c = 0) => { for (let i = lo; i <= hi; i++) {
+            let n = a[i] + (sub ? -b[i] - c : b[i] + c);
+            c = +(sub ? n < 0 : n >= 10);
+            if (d)
+                d[i] = (n + (sub ? (c ? 10 : 0) : (c ? -10 : 0))) & 15;
+        } this.carry = c; };
+        // Set carry to 1 if any selected digit of a is nonzero, otherwise 0; do not modify the register.
+        const nz = a => { this.carry = +a.slice(lo, hi + 1).some(x => x !== 0); };
+        if (lo > hi)
+            return names[op];
+        switch (op) {
+            // Test B for nonzero; carry=1 if any selected digit is nonzero.
+            case 0:
+                nz(B);
+                break;
+            // Clear B.
+            case 1:
+                copy(B, Z);
+                break;
+            // Compare A with C; carry is the borrow from A-C.
+            case 2:
+                calc(null, A, C, true);
+                break;
+            // Test C >= 1 via C-1; carry is borrow.
+            case 3:
+                calc(null, C, Z, true, 1);
+                break;
+            // Copy B to C.
+            case 4:
+                copy(C, B);
+                break;
+            // Compute decimal 0-C (ten's complement).
+            case 5:
+                calc(C, Z, C, true);
+                break;
+            // Clear C.
+            case 6:
+                copy(C, Z);
+                break;
+            // Compute 0-C-1 (nine's complement).
+            case 7:
+                calc(C, Z, C, true, 1);
+                break;
+            // Shift A left.
+            case 8:
+                shift(A, true);
+                break;
+            // Copy A to B.
+            case 9:
+                copy(B, A);
+                break;
+            // Subtract C from A, store in C.
+            case 10:
+                calc(C, A, C, true);
+                break;
+            // Decrement C.
+            case 11:
+                calc(C, C, Z, true, 1);
+                break;
+            // Copy C to A.
+            case 12:
+                copy(A, C);
+                break;
+            // Test C for nonzero; carry=1 if nonzero.
+            case 13:
+                nz(C);
+                break;
+            // Add A and C, store in C.
+            case 14:
+                calc(C, A, C);
+                break;
+            // Increment C.
+            case 15:
+                calc(C, C, Z, false, 1);
+                break;
+            // Compare A with B; carry is borrow.
+            case 16:
+                calc(null, A, B, true);
+                break;
+            // Exchange B and C.
+            case 17:
+                swap(B, C);
+                break;
+            // Shift C right.
+            case 18:
+                shift(C, false);
+                break;
+            // Test A >= 1 via A-1; carry is borrow.
+            case 19:
+                calc(null, A, Z, true, 1);
+                break;
+            // Shift B right.
+            case 20:
+                shift(B, false);
+                break;
+            // Double C.
+            case 21:
+                calc(C, C, C);
+                break;
+            // Shift A right.
+            case 22:
+                shift(A, false);
+                break;
+            // Clear A.
+            case 23:
+                copy(A, Z);
+                break;
+            // Subtract B from A, store in A.
+            case 24:
+                calc(A, A, B, true);
+                break;
+            // Exchange A and B.
+            case 25:
+                swap(A, B);
+                break;
+            // Subtract C from A, store in A.
+            case 26:
+                calc(A, A, C, true);
+                break;
+            // Decrement A.
+            case 27:
+                calc(A, A, Z, true, 1);
+                break;
+            // Add B to A.
+            case 28:
+                calc(A, A, B);
+                break;
+            // Exchange A and C.
+            case 29:
+                swap(A, C);
+                break;
+            // Add C to A.
+            case 30:
+                calc(A, A, C);
+                break;
+            // Increment A.
+            case 31:
+                calc(A, A, Z, false, 1);
+                break;
+        }
+        return names[op];
+    }
+    // Validate an 8-bit integer key code, latch it and mark the key as down. Invalid codes throw an error. No CPU instructions execute here.
+    press(code) { if (!Number.isInteger(code) || code < 0 || code > 255)
+        throw Error("Key code"); this.keyCode = code; this.keyDown = true; }
+    // Mark the key as released; retain the latched code. Firmware handles status-bit clearing.
+    release() { this.keyDown = false; }
+    // Return a 15-character display snapshot. A supplies digits/signs and B supplies blanking and decimal-point markers. Return spaces if display is disabled. This does not model physical multiplex timing.
+    display() { if (!this.displayOn)
+        return " ".repeat(15); let cells = []; for (let i = 13; i >= 0; i--) {
+        let a = this.r.A[i], b = this.r.B[i];
+        cells.push(b > 7 ? " " : i === 13 || i === 2 ? (a >= 8 ? "−" : " ") : a < 10 ? String(a) : " ");
+        if (b === 2)
+            cells.push(".");
+    } return cells.slice(0, 15).join("").padEnd(15, " "); }
+    // Decode miscellaneous 10-bit instruction w: status, pointer, constant loading, ROM selection, stack/memory transfers and I/O. Return a trace mnemonic or null for an unsupported opcode.
+    misc(w) {
+        const n = w >> 6, low = w & 63, r = this.r;
+        // Status register instructions: set, test or clear one of 12 bits.
+        if (n < 12) {
+            if (low === 4) {
+                this.s[n] = 1;
+                return 'SET S' + n;
+            }
+            if (low === 20) {
+                this.carry = this.s[n];
+                return 'TEST S' + n;
+            }
+            if (low === 36) {
+                this.s[n] = 0;
+                return 'CLEAR S' + n;
+            }
+        }
+        // Pointer instructions: assign P or compare P against the encoded value.
+        if (low === 12) {
+            this.p = n;
+            return 'P=' + n;
+        }
+        if (low === 44) {
+            this.carry = +(this.p === n);
+            return 'TEST P=' + n;
+        }
+        // Load a decimal constant into C[P] when valid, then decrement P modulo 16.
+        if (low === 24 && n < 10) {
+            if (this.p < 14)
+                r.C[this.p] = n;
+            this.p = (this.p + 15) & 15;
+            return 'LOAD ' + n;
+        }
+        // Select ROM page; the already advanced PC is preserved.
+        if ((w & 127) === 16) {
+            this.page = w >> 7;
+            return 'SELECT ROM ' + this.page;
+        }
+        switch (w) {
+            // Jump to the latched keyboard address (zero if no key latched).
+            case 0xd0:
+                this.pc = this.keyCode ?? 0;
+                return "KEYS TO ROM ADDRESS";
+            // Clear all status bits.
+            case 0x034:
+                this.s.fill(0);
+                return 'CLEAR STATUS';
+            // Decrement P modulo 16.
+            case 0x01c:
+                this.p = (this.p + 15) & 15;
+                return 'P--';
+            // Increment P modulo 16.
+            case 0x03c:
+                this.p = (this.p + 1) & 15;
+                return 'P++';
+            // Return to saved 8-bit PC.
+            case 0x030:
+                this.pc = this.ret;
+                return 'RETURN';
+            // Toggle display enable.
+            case 0x028:
+                this.displayOn = !this.displayOn;
+                return 'DISPLAY TOGGLE';
+            // Disable display.
+            case 0x228:
+                this.displayOn = false;
+                return 'DISPLAY OFF';
+            // Exchange C and memory M.
+            case 0x0a8:
+                [r.C, r.M] = [r.M, r.C];
+                return 'C EXCH M';
+            // Recall M into C using a copy.
+            case 0x2a8:
+                r.C = r.M.slice();
+                return 'M TO C';
+            // Push C onto stack: D=C, E=D, F=E; discard old F.
+            case 0x128:
+                [r.D, r.E, r.F] = [r.C.slice(), r.D.slice(), r.E.slice()];
+                return 'C TO STACK';
+            // Pop stack into A: A=D, D=E, E=F; F unchanged.
+            case 0x1a8:
+                [r.A, r.D, r.E] = [r.D.slice(), r.E.slice(), r.F.slice()];
+                return 'STACK TO A';
+            // Rotate C,D,E,F downward.
+            case 0x328:
+                [r.C, r.D, r.E, r.F] = [r.D, r.E, r.F, r.C];
+                return 'ROTATE DOWN';
+            // Clear all seven data registers.
+            case 0x3a8:
+                for (const k of names)
+                    r[k] = zero();
+                return 'CLEAR REGISTERS';
+            default: return null;
+        }
+    }
+    // Fetch and execute one microinstruction. Return true on success, false if halted or unsupported. Save previous carry, clear current carry, advance the 8-bit PC, decode the low two bits, then update the cycle counter and bounded trace. A conditional branch uses previous carry, not current carry.
+    step() { if (this.halt)
+        return false; let pc = this.pc, page = this.page, w = this.rom[this.page * 256 + pc]; if (w === undefined) {
+        this.halt = 'Einde ROM';
+        return false;
+    } this.ir = w; if (this.keyDown)
+        this.s[0] = 1; this.prev = this.carry; this.carry = 0; this.pc = (pc + 1) & 255; let label = ''; let type = w & 3; /* Type 01: save next PC and jump to subroutine. */ if (type === 1) {
+        this.ret = this.pc;
+        this.pc = w >> 2;
+        label = 'JSB ' + this.pc;
+    }
+    // Type 11: branch to an 8-bit address if previous carry is zero.
+    else if (type === 3) {
+        if (!this.prev)
+            this.pc = w >> 2;
+        label = 'GOTO NC ' + (w >> 2);
+    }
+    // All-zero word: no operation.
+    else if (w === 0) {
+        label = 'NOP';
+    }
+    // Type 10: bits 9..5 select ALU opcode; bits 4..2 select digit field.
+    else if (type === 2) {
+        let op = w >> 5, f = (w >> 2) & 7, [lo, hi] = this.range(f);
+        label = this.alu(op, lo, hi) + ' [' + fields[f] + ']';
+    }
+    // Remaining type 00 words: miscellaneous decoder.
+    else if ((label = this.misc(w)) !== null) { }
+    // Unsupported instruction: restore PC and carry, record halt reason.
+    else {
+        this.pc = pc;
+        this.carry = this.prev;
+        this.halt = 'Niet geïmplementeerd: ' + w.toString(2).padStart(10, '0');
+        return false;
+    } this.cycles++; if (this.trace.length >= 4096)
+        this.trace.splice(0, 1024); this.trace.push(page + ':' + pc.toString(16).padStart(2, '0') + '  ' + w.toString(2).padStart(10, '0') + '  ' + label); return true; }
+}
+// $(id): return the DOM element with the given ID. Create the single CPU instance.
+const $ = id => document.getElementById(id), cpu = new CPU();
+// Refresh display, key latch, cycle counter, registers, flags and the last 40 trace entries in the DOM. Does not execute instructions.
+function render() { $('display').textContent = cpu.display(); $('io').textContent = 'Key latch: ' + (cpu.keyCode === null ? '—' : cpu.keyCode.toString(8).padStart(3, '0')) + ' | Down: ' + Number(cpu.keyDown) + ' | Cycles: ' + cpu.cycles; $('state').textContent = [...names].map(k => k + (k === 'A' ? ' (X / display)' : k === 'C' ? ' (stack X)' : k === 'D' ? ' (Y)' : k === 'E' ? ' (Z)' : k === 'F' ? ' (T)' : '') + '  ' + fmt(cpu.r[k])).join('\n') + '\n\nPC ' + cpu.pc + '  IR ' + cpu.ir.toString(2).padStart(10, '0') + '\nROM ' + cpu.page + '  Display enable ' + Number(cpu.displayOn) + '\nP ' + cpu.p + '  Carry ' + cpu.carry + '  Previous ' + cpu.prev + '  Return ' + cpu.ret + '\nS ' + cpu.s.join('') + '\n' + cpu.halt; $('trace').textContent = cpu.trace.slice(-40).join('\n'); }
+// Populate the register selector with the seven register names.
+for (let k of names) {
+    let o = document.createElement('option');
+    o.value = o.textContent = k;
+    $('reg').append(o);
+}
+// Validate 14 hexadecimal digits, reverse into internal digit order, replace the selected register and render.
+$('set').onclick = () => { let v = $('val').value; if (!/^[0-9a-f]{14}$/i.test(v))
+    return alert('14 hex-nibbles vereist'); cpu.r[$('reg').value] = [...v].reverse().map(x => parseInt(x, 16)); render(); };
+// Accept integer pointer values 0..15 and refresh the debugger.
+$('setp').onclick = () => { let p = Number($('ptr').value); if (Number.isInteger(p) && p >= 0 && p <= 15) {
+    cpu.p = p;
+    render();
+} };
+// Execute exactly one instruction and refresh the UI.
+$('step').onclick = () => { cpu.step(); render(); };
+// Execute up to 256 instructions, stopping early on CPU halt.
+$('run').onclick = () => { for (let i = 0; i < 256 && cpu.step(); i++)
+    ; render(); };
+// Stop timers, reset CPU state (preserving ROM), and render.
+$('reset').onclick = () => { stop(); clearTimeout(releaseTimer); cpu.reset(); render(); };
+// Map calculator key labels to original octal ROM entry addresses.
+const keys = [['xʸ', 0o006], ['LOG', 0o004], ['LN', 0o003], ['eˣ', 0o002], ['CLR', 0o000], ['√x', 0o056], ['ARC', 0o054], ['SIN', 0o053], ['COS', 0o052], ['TAN', 0o050], ['1/x', 0o016], ['x↔y', 0o014], ['R↓', 0o013], ['STO', 0o012], ['RCL', 0o010], ['ENTER', 0o076], ['CHS', 0o073], ['EEX', 0o072], ['CLx', 0o070], ['−', 0o066], ['7', 0o064], ['8', 0o063], ['9', 0o062], ['+', 0o026], ['4', 0o024], ['5', 0o023], ['6', 0o022], ['×', 0o036], ['1', 0o034], ['2', 0o033], ['3', 0o032], ['÷', 0o046], ['0', 0o044], ['.', 0o043], ['π', 0o042]];
+// Browser timer handles for continuous execution and automatic key release.
+let timer = null, releaseTimer = null;
+// Cancel the continuous-run interval and restore its button label.
+function stop() { clearInterval(timer); timer = null; $('live').textContent = 'Start continuous run'; }
+// Cancel the pending automatic release, release the CPU key and refresh the UI.
+function releaseKey() { clearTimeout(releaseTimer); cpu.release(); render(); }
+// Latch a key code and schedule release after 120 ms unless Hold is enabled. Refresh the UI; execution is driven separately by Step, Run or continuous run.
+function pressKey(code) { clearTimeout(releaseTimer); cpu.press(code); if (!$('hold').checked)
+    releaseTimer = setTimeout(releaseKey, 120); render(); }
+// Generate each keyboard button and bind its click to pressKey(code).
+for (let [name, code] of keys) {
+    let b = document.createElement('button');
+    b.textContent = name;
+    b.title = 'Octal key code ' + code.toString(8);
+    if (name === 'ENTER')
+        b.style.gridColumn = 'span 2';
+    if (['−', '+', '×', '÷'].includes(name))
+        b.style.gridColumn = '1 / span 2';
+    b.onclick = () => pressKey(code);
+    $('keyboard').append(b);
+}
+// Manual key release button.
+$('release').onclick = releaseKey;
+// Toggle continuous execution. Timer callback executes up to 256 instructions every 16 ms, stops on halt and renders each batch. This is not hardware-accurate timing.
+$('live').onclick = () => { if (timer !== null)
+    return stop(); $('live').textContent = 'Pause'; timer = setInterval(() => { for (let i = 0; i < 256; i++) {
+    if (!cpu.step()) {
+        stop();
+        break;
+    }
+} render(); }, 16); };
+// Validate all 768 ROM words, reset CPU c and execute up to limit instructions. Count distinct visited addresses and return cycles, halt reason, display, address, coverage and whether the display reads 0. Does not start continuous execution.
+function bootROM(c, limit = 120000) { if (Array.from({ length: 768 }, (_, i) => c.rom[i]).some(w => !Number.isInteger(w) || w < 0 || w > 1023))
+    throw Error('Volledige ROM vereist: 768 woorden'); c.reset(); let visits = new Uint32Array(768); for (let i = 0; i < limit; i++) {
+    let addr = c.page * 256 + c.pc;
+    if (addr < 768)
+        visits[addr]++;
+    if (!c.step())
+        break;
+} return { cycles: c.cycles, halt: c.halt, display: c.display(), address: c.page * 256 + c.pc, coverage: visits.filter(Boolean).length, zero: /^0\.$/.test(c.display().trim()) }; }
+// Stop timers, boot selected ROM, show diagnostics or error message, and render.
+$('boot').onclick = () => { stop(); clearTimeout(releaseTimer); try {
+    let r = bootROM(cpu);
+    $('bootresult').textContent = JSON.stringify(r, null, 2) + '\n' + (r.halt ? 'CPU gestopt' : r.zero ? 'Display 0. reached' : 'Boot niet bevestigd');
+    render();
+}
+catch (e) {
+    $('bootresult').textContent = e.message;
+} };
+// Original firmware: 768 decimal representations of 10-bit words, in three consecutive 256-word pages.
+ const embeddedROM = [
+    221, 767, 548, 23, 324, 580, 132, 272, 337, 267, 95, 195, 424, 871, 750, 994,
+    46, 144, 1002, 1002, 1002, 107, 617, 168, 680, 255, 1002, 1002, 1002, 48, 204, 170,
+    424, 67, 467, 716, 48, 0, 131, 324, 68, 187, 580, 159, 644, 779, 46, 144,
+    808, 879, 1002, 1002, 1002, 75, 615, 936, 949, 887, 475, 718, 196, 899, 296, 52,
+    718, 887, 680, 879, 302, 762, 278, 874, 543, 442, 567, 822, 844, 567, 814, 750,
+    212, 339, 894, 254, 468, 351, 296, 452, 206, 362, 958, 748, 287, 285, 388, 917,
+    726, 812, 379, 558, 494, 76, 274, 60, 418, 411, 366, 558, 934, 236, 703, 934,
+    746, 276, 383, 491, 337, 144, 260, 724, 115, 718, 917, 298, 718, 314, 778, 938,
+    26, 527, 170, 330, 394, 961, 887, 726, 28, 172, 287, 780, 750, 758, 994, 994,
+    140, 60, 866, 603, 2, 583, 994, 814, 48, 254, 424, 46, 1018, 1018, 506, 506,
+    74, 655, 942, 934, 422, 671, 942, 550, 74, 763, 654, 1002, 14, 763, 675, 390,
+    404, 723, 28, 362, 658, 780, 422, 451, 490, 708, 610, 447, 262, 747, 144, 949,
+    324, 887, 718, 414, 548, 831, 506, 516, 340, 823, 490, 795, 40, 20, 799, 36,
+    28, 812, 835, 552, 532, 819, 270, 356, 208, 296, 942, 1013, 452, 917, 313, 399,
+    276, 915, 922, 1007, 254, 676, 783, 954, 210, 370, 218, 634, 1015, 206, 52, 398,
+    780, 442, 991, 170, 378, 927, 332, 938, 276, 275, 810, 42, 491, 102, 955, 951,
+    975, 814, 161, 424, 161, 424, 596, 39, 942, 340, 75, 222, 665, 296, 661, 609,
+    149, 424, 665, 660, 875, 750, 994, 294, 934, 362, 658, 442, 103, 722, 490, 119,
+    718, 654, 296, 558, 263, 558, 268, 891, 296, 942, 418, 183, 174, 398, 138, 815,
+    398, 84, 151, 660, 439, 340, 87, 254, 958, 55, 658, 894, 235, 510, 818, 466,
+    814, 302, 850, 239, 424, 718, 946, 814, 274, 296, 1022, 1022, 143, 206, 42, 482,
+    733, 354, 424, 942, 268, 657, 396, 621, 524, 621, 140, 536, 652, 621, 569, 621,
+    817, 270, 621, 142, 813, 817, 686, 665, 596, 435, 254, 609, 100, 206, 354, 490,
+    84, 663, 665, 817, 686, 661, 817, 686, 686, 597, 686, 941, 817, 652, 625, 569,
+    524, 629, 140, 536, 396, 625, 268, 625, 625, 814, 590, 844, 344, 1007, 396, 536,
+    408, 344, 152, 280, 600, 84, 875, 48, 750, 994, 16, 272, 270, 662, 558, 647,
+    510, 782, 643, 910, 272, 272, 330, 272, 482, 846, 675, 974, 270, 28, 594, 44,
+    679, 183, 482, 790, 715, 918, 278, 28, 44, 719, 183, 28, 918, 879, 16, 378,
+    378, 746, 862, 638, 795, 272, 518, 811, 254, 814, 782, 272, 206, 716, 472, 536,
+    344, 216, 600, 536, 88, 408, 216, 344, 780, 48, 16, 906, 891, 354, 510, 44,
+    751, 938, 746, 98, 923, 718, 590, 554, 202, 780, 699, 272, 658, 658, 382, 947,
+    466, 786, 562, 142, 894, 955, 946, 424, 30, 7, 270, 946, 296, 658, 382, 574,
+    16, 830, 1022, 598, 274, 75, 424, 665, 398, 532, 271, 750, 838, 3, 718, 382,
+    3, 510, 302, 601, 866, 71, 818, 318, 926, 7, 460, 437, 524, 629, 588, 625,
+    1017, 652, 625, 501, 716, 625, 893, 625, 741, 625, 985, 942, 334, 26, 195, 334,
+    814, 28, 270, 108, 199, 942, 446, 231, 230, 490, 716, 789, 596, 27, 340, 595,
+    985, 669, 595, 985, 945, 54, 741, 716, 621, 893, 652, 621, 501, 588, 621, 1017,
+    524, 621, 621, 621, 844, 558, 942, 408, 571, 148, 379, 1002, 634, 779, 790, 359,
+    918, 270, 362, 371, 718, 210, 938, 446, 435, 814, 782, 234, 718, 558, 206, 358,
+    148, 475, 280, 486, 487, 408, 108, 471, 590, 590, 148, 595, 48, 460, 216, 216,
+    24, 536, 344, 24, 600, 939, 601, 994, 302, 382, 539, 722, 942, 278, 942, 894,
+    547, 750, 994, 785, 144, 722, 894, 599, 914, 830, 48, 144, 718, 558, 643, 910,
+    382, 639, 942, 278, 942, 439, 204, 458, 350, 687, 190, 806, 750, 812, 791, 102,
+    731, 84, 3, 146, 870, 506, 562, 934, 144, 548, 408, 600, 216, 88, 280, 472,
+    88, 923, 998, 403, 910, 354, 787, 718, 60, 876, 791, 490, 766, 780, 46, 610,
+    859, 270, 362, 622, 831, 206, 298, 910, 638, 799, 934, 398, 46, 780, 491, 588,
+    216, 88, 24, 88, 472, 600, 536, 24, 344, 344, 216, 887, 942, 302, 390, 698,
+    379, 506, 718, 490, 971, 415, 206, 780, 152, 216, 24, 152, 344, 519, 332, 507
+]; 
+// Corrected v4 firmware, same word layout as the original ROM.
+const correctedROM = [
+    221, 767, 548, 23, 324, 580, 132, 272, 721, 1019, 95, 195, 424, 871, 750, 994,
+    46, 144, 1002, 1002, 1002, 107, 617, 168, 680, 255, 1002, 1002, 1002, 48, 204, 170,
+    424, 67, 467, 204, 48, 0, 131, 324, 68, 187, 580, 159, 644, 779, 46, 144,
+    808, 879, 1002, 1002, 1002, 75, 615, 936, 369, 887, 971, 718, 196, 475, 296, 52,
+    718, 885, 302, 762, 278, 874, 899, 442, 923, 822, 844, 923, 28, 490, 2, 307,
+    708, 726, 934, 276, 543, 381, 887, 210, 370, 218, 906, 375, 206, 52, 398, 780,
+    298, 394, 442, 419, 170, 378, 351, 332, 938, 276, 267, 810, 42, 989, 266, 718,
+    812, 551, 946, 491, 721, 144, 276, 987, 946, 250, 398, 442, 511, 218, 170, 844,
+    278, 362, 638, 315, 630, 515, 202, 989, 726, 414, 812, 591, 142, 494, 76, 274,
+    60, 418, 575, 942, 236, 999, 202, 388, 491, 254, 424, 46, 1018, 1018, 506, 506,
+    74, 655, 942, 934, 422, 671, 942, 550, 74, 763, 654, 1002, 14, 763, 675, 758,
+    212, 723, 894, 254, 468, 735, 296, 452, 206, 366, 190, 510, 558, 48, 144, 369,
+    324, 887, 718, 414, 548, 831, 506, 516, 340, 823, 490, 795, 40, 20, 799, 36,
+    28, 812, 835, 552, 532, 819, 270, 356, 208, 296, 942, 373, 452, 989, 701, 555,
+    726, 28, 172, 279, 780, 750, 758, 994, 994, 140, 60, 866, 959, 2, 939, 994,
+    814, 48, 260, 724, 115, 447, 254, 676, 783, 404, 1011, 28, 658, 489, 680, 879,
+    975, 814, 161, 424, 161, 424, 596, 39, 942, 340, 75, 222, 665, 296, 661, 609,
+    149, 424, 665, 660, 875, 750, 994, 294, 934, 362, 658, 442, 103, 722, 490, 119,
+    718, 654, 296, 558, 263, 558, 268, 891, 296, 942, 418, 183, 174, 398, 138, 815,
+    398, 84, 151, 660, 439, 340, 87, 254, 958, 55, 658, 894, 235, 510, 818, 466,
+    814, 302, 850, 239, 424, 718, 946, 814, 274, 296, 1022, 1022, 143, 206, 42, 726,
+    713, 354, 424, 942, 268, 657, 396, 621, 524, 621, 140, 536, 652, 621, 569, 621,
+    817, 270, 621, 142, 813, 817, 686, 665, 596, 435, 254, 609, 100, 206, 354, 490,
+    84, 663, 665, 817, 686, 661, 817, 686, 686, 597, 686, 941, 817, 652, 625, 569,
+    524, 629, 140, 536, 396, 625, 268, 625, 625, 814, 590, 844, 344, 1007, 396, 536,
+    408, 344, 152, 280, 600, 84, 875, 48, 750, 994, 16, 272, 270, 662, 558, 647,
+    510, 782, 643, 910, 272, 272, 330, 272, 482, 846, 675, 974, 270, 28, 594, 44,
+    679, 183, 482, 790, 715, 918, 278, 28, 44, 719, 183, 28, 918, 879, 16, 378,
+    378, 746, 862, 638, 795, 272, 518, 811, 254, 814, 782, 272, 206, 716, 472, 536,
+    344, 216, 600, 536, 88, 408, 216, 344, 780, 48, 16, 906, 891, 354, 510, 44,
+    751, 938, 746, 98, 923, 718, 590, 554, 202, 780, 699, 272, 658, 658, 382, 947,
+    466, 786, 562, 142, 894, 955, 946, 424, 30, 7, 270, 946, 296, 658, 382, 574,
+    16, 830, 1022, 598, 274, 75, 424, 665, 398, 532, 267, 750, 838, 3, 718, 382,
+    3, 510, 302, 601, 866, 71, 818, 926, 7, 460, 437, 524, 629, 588, 625, 1017,
+    652, 625, 501, 716, 625, 893, 625, 741, 625, 985, 942, 334, 26, 191, 334, 814,
+    28, 270, 108, 195, 942, 446, 227, 230, 490, 716, 789, 596, 27, 340, 595, 985,
+    669, 595, 985, 945, 741, 716, 621, 893, 652, 621, 501, 588, 621, 1017, 524, 621,
+    621, 621, 396, 754, 844, 558, 942, 408, 571, 148, 379, 1002, 634, 779, 790, 359,
+    918, 270, 362, 371, 718, 210, 938, 446, 435, 814, 782, 238, 718, 558, 206, 358,
+    148, 475, 280, 486, 487, 408, 108, 471, 590, 590, 148, 595, 48, 460, 216, 216,
+    24, 536, 344, 24, 600, 939, 601, 994, 302, 382, 539, 722, 942, 278, 942, 894,
+    547, 814, 994, 817, 144, 722, 894, 599, 766, 910, 48, 144, 718, 558, 643, 910,
+    382, 639, 942, 278, 942, 439, 204, 458, 350, 687, 190, 806, 750, 812, 791, 102,
+    731, 84, 3, 146, 870, 506, 562, 934, 144, 548, 408, 600, 216, 88, 280, 472,
+    88, 923, 998, 403, 910, 354, 787, 718, 60, 876, 791, 490, 766, 780, 46, 610,
+    859, 270, 362, 622, 831, 206, 298, 910, 638, 799, 934, 398, 46, 780, 491, 588,
+    216, 88, 24, 88, 472, 600, 536, 24, 344, 344, 216, 887, 942, 302, 390, 698,
+    379, 506, 718, 490, 971, 415, 206, 780, 152, 216, 24, 152, 344, 519, 332, 507
+];
+// Stop execution and pending key release, copy the selected embedded ROM into the CPU and invoke the boot handler.
+function selectFirmware() {
+    stop();
+    clearTimeout(releaseTimer);
+    cpu.rom = ($('firmware').value === 'v4' ? correctedROM : embeddedROM).slice();
+    $('boot').click();
+}
+// Reboot whenever the firmware selection changes.
+$('firmware').onchange = selectFirmware;
+// Initial startup: load and boot the default firmware.
+selectFirmware();
+
+// Capture the actual microinstructions on an independent CPU, leaving the calculator untouched.
+function captureLN(rom) {
+    const c = new CPU(); c.rom = rom.slice(); bootROM(c);
+    // Enter 2 with the same deterministic key timing as the original integration tests.
+    c.press(0o033); for(let i=0;i<3000;i++) if(!c.step()) throw Error(c.halt);
+    c.release(); for(let i=0;i<12000;i++) if(!c.step()) throw Error(c.halt);
+    const input = c.display().trim(), rows = [];
+    c.press(0o003);
+    let dispatched = false, finished = false;
+    for(let i=0;i<30000;i++) {
+        const address=c.page*256+c.pc, word=c.rom[address];
+        const before=[fmt(c.r.A),fmt(c.r.B),fmt(c.r.C)];
+        if(!c.step()) throw Error(c.halt);
+        const mnemonic=c.trace[c.trace.length-1].split('  ').slice(2).join('  ');
+        const after=[fmt(c.r.A),fmt(c.r.B),fmt(c.r.C)];
+        rows.push({cycle:c.cycles,address,word,mnemonic,before,after,p:c.p,carry:c.carry,prev:c.prev,status:c.s.join(''),next:c.page*256+c.pc,display:c.display()});
+        // Release immediately after the firmware dispatches the latched LN key.
+        if(word===0xd0 && !dispatched) {dispatched=true;c.release();}
+        // The display-toggle instruction in ROM 0 re-enables the display
+        // after LN returns. Its successor is the keyboard polling loop.
+        if(dispatched && address<256 && word===0x28 && c.displayOn && !c.keyDown) {finished=true;break;}
+    }
+    return {input,rows,finished,result:c.display().trim()};
+}
+let lnData=null, lnPos=0;
+const oct=n=>n.toString(8).padStart(4,'0');
+// Render one captured instruction and a small surrounding instruction window.
+function renderLN(){
+    if(!lnData)return;
+    const rows=lnData.rows.filter(r=>!$('lnchanges').checked || r.before.some((v,i)=>v!==r.after[i]));
+    lnPos=Math.max(0,Math.min(lnPos,rows.length-1));
+    $('lnindex').max=rows.length; $('lnindex').value=lnPos+1;
+    $('lnsummary').textContent=`Input: ${lnData.input} | Result: ${lnData.result} | ${lnData.rows.length} instructions | ${lnData.finished?'Polling loop reached':'Cycle limit reached'}`;
+    const r=rows[lnPos]; if(!r)return;
+    $('lnstate').textContent=`Cycle ${r.cycle} | ROM ${oct(r.address)} | word ${oct(r.word)}\n${r.mnemonic} -> next ${oct(r.next)}\n\n   Before          After\n`+['A','B','C'].map((k,i)=>`${k}  ${r.before[i]}  ${r.after[i]} ${r.before[i]!==r.after[i]?'*':''}`).join('\n')+`\n\nP=${r.p}  Carry=${r.carry}  Previous=${r.prev}\nStatus=${r.status}\nDisplay: ${r.display}`;
+    $('lnwindow').textContent=rows.slice(Math.max(0,lnPos-5),lnPos+6).map((v,i)=>`${v===r?'>':' '} ${v.cycle} ${oct(v.address)} ${v.mnemonic}`).join('\n');
+}
+$('lnstart').onclick=()=>{try{lnData=captureLN($('firmware').value==='v4'?correctedROM:embeddedROM);lnPos=0;renderLN();}catch(e){$('lnsummary').textContent=e.message;}};
+$('lnprev').onclick=()=>{lnPos--;renderLN();};
+$('lnnext').onclick=()=>{lnPos++;renderLN();};
+$('lnend').onclick=()=>{lnPos=Infinity;renderLN();};
+$('lnindex').onchange=()=>{lnPos=(Number($('lnindex').value)||1)-1;renderLN();};
+$('lnchanges').onchange=()=>{lnPos=0;renderLN();};
+</script><p id="technical-note">
+<small>Opcode-referentie: Nonpareil (Eric Smith), GPLv2, feitelijke instructiecoderingen en gedrag geraadpleegd. Eigen JavaScript-uitwerking; HP-ROM uit het door de gebruiker aangeleverde bestand. Toetsenbordcodes en A/B-display volgens Classic-referentie. Display is een momentopname, geen exacte multiplex-timing. Originele ROM ingebouwd; bootdiagnostiek blijft experimenteel.</small>
+</p>
+</html>
